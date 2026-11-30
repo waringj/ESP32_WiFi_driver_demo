@@ -16,7 +16,7 @@ config:
     flowchart:
         curve: step
         layout: elk
-        htmlLabels: false
+        htmlLabels: true
         
 ---
 flowchart TD
