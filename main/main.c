@@ -18,7 +18,7 @@
 
 
 // Settings
-static const uint64_t connection_timeout_ms = 10000;
+static const uint64_t connection_timeout_ms = 4000;
 static const uint32_t sleep_time_ms = 1000;
 static const char *TAG = "wifi_demo";
 
@@ -102,12 +102,65 @@ int read_input_timed(char *buf, size_t max_len, size_t min_len, int timeout_ms) 
     return 0;
 }
 
+/**
+ * @param buf Buffer to store the input.
+ * @param creds Pointer to credentials struct to store the SSID and password.
+ * @brief Prompts the user for WiFi credentials (SSID and password) via stdin.
+ * @return 0 on success, -1 on error.
+ * @note This function uses read_input_timed() to read user input but without a timeout, i.e. it is fully blocking until the user provides input.
+ * @note Input allows backspacing, only accepts printable chars and newline.
+ * @note The SSID is limited to 32 characters and the password to 64 characters.
+ * @note Input will be captured once maximum length of field is reached or user presses enter.
+ */
+int get_creds_from_stdin(char * buf, credentials * creds) {
+    int bytes_read = 0;
+    printf("Enter your ssid: ");    //esp terminal actually seems to need newlines for printf to flush stdout,
+    fflush(stdout);                 //so I am flushing manually here.
+    bytes_read = read_input_timed(buf, 31, 31, 0);  //get exactly 32 characters (or escape with newline)
+    if (bytes_read < 0) {
+        ESP_LOGE(TAG, "ERROR READING ssid WITH read_input_timed");
+        return -1;
+    }
+    if (buf[bytes_read-1] == '\n') {
+        buf[bytes_read-1] = '\0';
+    }
+    printf("Got ssid: %s\n", buf);
+    strcpy(creds->ssid, buf);
+
+    printf("Enter your passphrase: ");
+    fflush(stdout);
+    bytes_read = read_input_timed(buf, 63, 63, 0);
+    if (bytes_read < 0) {
+        ESP_LOGE(TAG, "ERROR READING pass WITH read_input_timed");
+        return -1;
+    }
+    if (buf[bytes_read-1] == '\n') {
+        buf[bytes_read-1] = '\0';
+    }
+    printf("Got pass: %s\n", buf);
+    strcpy(creds->pass, buf);
+    return 0;
+}
+
 void app_main(void){
     // esp_log_level_set("*", ESP_LOG_NONE);    //turn off all logs for inspecting printfs
-
-    // Initialize nvs flash, try to see if wifi data already there.
     esp_err_t esp_ret;
+    EventGroupHandle_t network_event_group;
+    EventBits_t network_event_bits;
+    network_event_group = xEventGroupCreate();
+    if (network_event_group == NULL) {
+        ESP_LOGE(TAG, "Error: Could not initialize event group");
+        abort();
+    }
+
+    //Install uart drivers for user input
+    uart_driver_install((uart_port_t)UART_PORT_NUM, 2048, 0, 0, NULL, 0);
+    uart_vfs_dev_register();
+    uart_vfs_dev_use_driver(UART_PORT_NUM); //makes fgets() and stuff blocking.
     
+    //************************************************//
+    //Following blocks follow Shawn Hymel's demo code:
+    // Initialize nvs flash, try to see if wifi data already there.
     esp_ret = nvs_flash_init();
     ESP_LOGI(TAG, "nvs_flash_init() gave outcode %x", esp_ret);
     if ((esp_ret == ESP_ERR_NVS_NO_FREE_PAGES) || (esp_ret == ESP_ERR_NVS_NEW_VERSION_FOUND)) {
@@ -118,88 +171,10 @@ void app_main(void){
         ESP_LOGE(TAG, "Error (%d): Failed to initialize NVS", esp_ret);
         abort();
     }
+
     esp_ret = esp_netif_init();
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Error (%d): Failed to initialize network interface in main", esp_ret);
-        abort();
-    }
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    esp_ret = esp_wifi_init(&cfg);
-    if (esp_ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize WiFi in main");
-        abort();
-    }
-
-    //Install uart drivers for user input
-    uart_driver_install((uart_port_t)UART_PORT_NUM, 2048, 0, 0, NULL, 0);
-    uart_vfs_dev_register();
-    uart_vfs_dev_use_driver(UART_PORT_NUM); //makes fgets() and stuff blocking.
-
-    credentials creds = {"", ""};
-    wifi_config_t wifi_cfg;
-    char buf[64];
-    int bufLen = 0;
-    int bytes_read = 0;
-
-    esp_wifi_set_storage(WIFI_STORAGE_RAM); //to avoid inflicting tons of write-cycles unto NVS, store recovered credentials in ram.
-                                            //If user wants to change them by force, only then do we write them into NVS.
-    esp_ret = esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg);
-    
-    if (esp_ret != ESP_OK) {
-        ESP_LOGE(TAG, "Error (%d): Failed to get wifi config from NVS", esp_ret);   
-
-        // uart_vfs_dev_use_driver(UART_PORT_NUM);
-        printf("Enter your ssid: ");
-        fflush(stdout);
-        bytes_read = read_input_timed(buf, 31, 31, 0); //get exactly 31 characters (or escape earlier with newline)
-        if (bytes_read < 0) {
-            ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
-        }
-        if (buf[bytes_read-1] == '\n') {
-            buf[bytes_read-1] = '\0';
-        }
-        // bufLen = strlen(buf);
-        // memset(buf+bufLen-1, '\0', 1);  //remove newline
-        
-        printf("Got ssid: %s\n", buf);
-        strcpy(creds.ssid, buf);
-
-        printf("Enter your passphrase: ");
-        fflush(stdout);
-        // if (fgets(buf, 64, stdin) == NULL) {
-        //     if (ferror (stdin))
-        //     {
-        //         printf ("Encountered an error getting your passphrase!\n");
-        //         perror ("Error message");
-        //     }
-        // }
-        bytes_read = read_input_timed(buf, 63, 63, 0); //get exactly 63 characters (or escape earlier with newline)
-        if (bytes_read < 0) {
-            ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
-        }
-        if (buf[bytes_read-1] == '\n') {
-            buf[bytes_read-1] = '\0';
-        }
-        
-        // bufLen = strlen(buf);
-        // memset(buf+bufLen-1, '\0', 1);
-
-        printf("Got pass: %s\n", buf);
-        strcpy(creds.pass, buf);
-    } else {
-        strncpy(creds.ssid, (char *)wifi_cfg.sta.ssid, 32);
-        strncpy(creds.pass, (char *)wifi_cfg.sta.password, 64);
-    }
-    esp_wifi_deinit();
-    printf("creds.ssid: %s, creds.pass: %s\n", (creds.ssid), (creds.pass));
-
-    
-    EventGroupHandle_t network_event_group;
-    EventBits_t network_event_bits;
-
-    network_event_group = xEventGroupCreate();
-    if (network_event_group == NULL) {
-        ESP_LOGE(TAG, "Error: Could not initialize event group");
         abort();
     }
 
@@ -208,50 +183,79 @@ void app_main(void){
         ESP_LOGE(TAG, "Error (%d): Failed to create default event loop", esp_ret);
         abort();
     }
+    //************************************************//
+    //NO LONGER FOLLOWING Shawn Hymel's demo code:
+
+    //************************************************//
+    //CHECK NVS FOR STORED WIFI CREDENTIALS SECTION:
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    esp_ret = esp_wifi_init(&cfg);
+    if (esp_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize WiFi in main");
+        abort();
+    }
+
+    credentials creds = {"", ""};
+    wifi_config_t wifi_cfg;
+    char buf[64];
+    int bytes_read = 0;
+    bool new_creds_flag = false;
+
+    esp_ret = esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg);
+    if (esp_ret != ESP_OK) {
+        ESP_LOGW(TAG, "Error (%d): Failed to get wifi config from NVS", esp_ret);
+        new_creds_flag = true;
+    } 
+    else if (strlen((char*)wifi_cfg.sta.ssid) == 0 || strlen((char*)wifi_cfg.sta.password) == 0){
+        ESP_LOGW(TAG, "At least one of password/ssid stored in NVS is empty...");
+        new_creds_flag = true;
+    }
+
+    if (new_creds_flag) {
+        get_creds_from_stdin(buf, &creds);
+    }
+    else {
+        strncpy(creds.ssid, (char *)wifi_cfg.sta.ssid, 32);
+        strncpy(creds.pass, (char *)wifi_cfg.sta.password, 64);
+    }
+    //************************************************//
+
     //Blocking but time-limited input so user can force new credentials with enter key
+    //Allow user to press enter to enter new credentials for 3 seconds.
     printf("Press enter to enter new credentials\n");
     bytes_read = read_input_timed(buf, sizeof(buf), 1, 3000);
     if (bytes_read < 0) {
         ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
     }
-    if (strcmp(buf, "\n") == 0) {
-        printf("Enter your ssid: ");    //esp terminal actually seems to need newlines for printf to flush stdout,
-        fflush(stdout);                 //so, I am flushing manually here.
-        bytes_read = read_input_timed(buf, 31, 31, 0);  //get exactly 32 characters (or escape with newline)
-        if (bytes_read < 0) {
-            ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
-        }
-        if (buf[bytes_read-1] == '\n') {
-            buf[bytes_read-1] = '\0';
-        }
-        printf("Got ssid: %s\n", buf);
-        strcpy(creds.ssid, buf);
-
-        printf("Enter your passphrase: ");
-        fflush(stdout);
-        bytes_read = read_input_timed(buf, 63, 63, 0);
-        if (bytes_read < 0) {
-            ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
-        }
-        if (buf[bytes_read-1] == '\n') {
-            buf[bytes_read-1] = '\0';
-        }
-        printf("Got pass: %s\n", buf);
-        strcpy(creds.pass, buf);
+    else if (strcmp(buf, "\n") == 0) {
+        get_creds_from_stdin(buf, &creds);
+        new_creds_flag = true;
     } 
-    else {
-        strncpy(creds.ssid, (char *)wifi_cfg.sta.ssid, 32);
-        strncpy(creds.pass, (char *)wifi_cfg.sta.password, 64);
-    }
 
-    esp_ret = wifi_sta_init(network_event_group, creds);
+    esp_ret = esp_wifi_deinit();    //Deinit to allow wifi_sta_init to init it again with desired config.
+    if (esp_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Error (%d): Failed to deinitialize WiFi", esp_ret);
+        abort();
+    } else {
+        printf("Deinitialized WiFi successfully\n");
+    }
+    // printf("creds.ssid: %s, creds.pass: %s\n", (creds.ssid), (creds.pass));
+
+    //************************************************//
+    //Back to Shawn Hymel's demo code:
+    esp_ret = wifi_sta_init(network_event_group, &creds, &new_creds_flag);   
+    //pass new_creds_flag to store creds in flash only if new ones were entered. If just reusing old ones, store in RAM to save NVS write lifespan.
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Error (%d): Failed to initialize WiFi", esp_ret);
         abort();
     }
 
     ESP_LOGI(TAG, "Waiting for network to connect");
-    network_event_bits = xEventGroupWaitBits(network_event_group, WIFI_STA_CONNECTED_BIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(connection_timeout_ms));
+    network_event_bits = xEventGroupWaitBits(network_event_group, 
+                                            WIFI_STA_CONNECTED_BIT, 
+                                            pdFALSE, 
+                                            pdTRUE, 
+                                            pdMS_TO_TICKS(connection_timeout_ms));
     if (network_event_bits & WIFI_STA_CONNECTED_BIT) {
         ESP_LOGI(TAG, "Connected to WiFI network");
     } else {
@@ -260,13 +264,20 @@ void app_main(void){
     }
 
     ESP_LOGI(TAG, "Waiting for IP address");
-    network_event_bits = xEventGroupWaitBits(network_event_group, WIFI_STA_IPV4_OBTAINED_BIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(connection_timeout_ms));
+    network_event_bits = xEventGroupWaitBits(network_event_group, 
+                                            WIFI_STA_IPV4_OBTAINED_BIT, 
+                                            pdFALSE, 
+                                            pdTRUE, 
+                                            pdMS_TO_TICKS(connection_timeout_ms));
     if (network_event_bits & WIFI_STA_IPV4_OBTAINED_BIT) {
         ESP_LOGI(TAG, "Obtained IPv4 address");
     } else {
-        ESP_LOGI(TAG, "Failed to obtain IP address");
+        ESP_LOGE(TAG, "Failed to obtain IP address");
     }
+    //************************************************//
 
+    //Diverging from Shawn's code again:
+    //************************************************//
     memset(&buf, '\0', 64); //clear buffer
     //Superloop:
     printf("Type 'reconnect' to enter new credentials:\n");
@@ -279,51 +290,62 @@ void app_main(void){
             ESP_LOGE(TAG, "Lost connection to the network");
             abort();
         }
-        if (read_input_timed(buf, sizeof(buf), 10, 10000) < 0) {
+
+        if (read_input_timed(buf, sizeof(buf), 10, 10000) < 0) {    //getting user input
             ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
         }
+        //HELP MENU, COMMANDS LIST:
         if (strcmp(buf, "help\n") == 0) {
-            printf("Type 'reconnect' to enter new credentials\n");
+            printf( "Commands:\n \
+                    'help' to show this menu\n \
+                    'reconnect' to enter new credentials\n \
+                    'delNVS' to clear the ESP32's non-volatile storage (including WiFi credentials)\n");
         }
-        else if (((strcmp(buf, "reconnect\n") != 0) && (strcmp(buf, "Reconnect\n") != 0))){ //AND logic. I know it's messy, but it just means this: If buf doesn't match "reconnect" nor "Reconnect", take this branch.
+        else if (strcmp(buf, "delNVS\n") == 0) {
+            ESP_ERROR_CHECK(nvs_flash_erase());
+            esp_ret = nvs_flash_init();
+            if (esp_ret != ESP_OK) {
+                ESP_LOGE(TAG, "Error (%d): Failed to reinitialize NVS", esp_ret);
+                abort();
+            }
+        }
+        else if (((strcmp(buf, "reconnect\n") != 0) && (strcmp(buf, "Reconnect\n") != 0))){ //If buf doesn't match "reconnect" nor "Reconnect", take this branch.
             if (ferror (stdin)){
                 printf ("Encountered an error getting your response!\n");
             } else{
                 printf("Didn't enter 'reconnect'!\n");
             }
         } else {    //If buf matches either reconnect string, we take this branch and get new creds.
-            printf("Enter your ssid: ");
-            fflush(stdout);
-            bytes_read = read_input_timed(buf, 31, 31, 0);
-            if (bytes_read < 0) {
-                ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
-            }
-            if (buf[bytes_read-1] == '\n') {
-                buf[bytes_read-1] = '\0';
-            }
-            printf("Got ssid: %s\n", buf);
-            strcpy(creds.ssid, buf);
+            get_creds_from_stdin(buf, &creds);
+            vTaskDelay(sleep_time_ms / portTICK_PERIOD_MS);
+            wifi_sta_reconnect(&creds);    
 
-            printf("Enter your passphrase: ");
-            fflush(stdout);
-            bytes_read = read_input_timed(buf, 63, 63, 0);
-            if (bytes_read < 0) {
-                ESP_LOGE(TAG, "ERROR READING INPUT FROM read_input_timed");
+            ESP_LOGI(TAG, "Waiting for network to connect");
+            network_event_bits = xEventGroupWaitBits(network_event_group, 
+                                                    WIFI_STA_CONNECTED_BIT, 
+                                                    pdFALSE, 
+                                                    pdTRUE, 
+                                                    pdMS_TO_TICKS(connection_timeout_ms));
+            esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg);
+            if (network_event_bits & WIFI_STA_CONNECTED_BIT) {
+                ESP_LOGI(TAG, "Connected to WiFI network %s with password %s", (char *)wifi_cfg.sta.ssid, (char *)wifi_cfg.sta.password);
+            } else {
+                ESP_LOGE(TAG, "Failed to connect to network %s with password %s", (char *)wifi_cfg.sta.ssid, (char *)wifi_cfg.sta.password);
+                abort();
             }
-            if (buf[bytes_read-1] == '\n') {
-                buf[bytes_read-1] = '\0';
+            ESP_LOGI(TAG, "Waiting for IP address");
+            network_event_bits = xEventGroupWaitBits(network_event_group, 
+                                                    WIFI_STA_IPV4_OBTAINED_BIT, 
+                                                    pdFALSE, 
+                                                    pdTRUE, 
+                                                    pdMS_TO_TICKS(connection_timeout_ms));
+            if (network_event_bits & WIFI_STA_IPV4_OBTAINED_BIT) {
+                ESP_LOGI(TAG, "Obtained IPv4 address");
+            } else {
+                ESP_LOGE(TAG, "Failed to obtain IP address");
             }
-
-            printf("Got pass: %s\n", buf);
-            strcpy(creds.pass, buf);
-            esp_wifi_set_storage(WIFI_STORAGE_FLASH);   //store credentials in flash again.
-            wifi_sta_reconnect(creds);    
         }
         // Delay:
         vTaskDelay(sleep_time_ms / portTICK_PERIOD_MS);
     }
-
-
-
-
-}
+}   //************************************************//

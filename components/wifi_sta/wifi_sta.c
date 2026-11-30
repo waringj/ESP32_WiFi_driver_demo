@@ -34,6 +34,7 @@ static void on_wifi_event(void *arg, esp_event_base_t event_base, int32_t event_
         //  WiFi started event
         case WIFI_EVENT_STA_START:
             if (s_wifi_netif != NULL) { //First, check if we have wifi interface handle defined yet
+                // printf("Credentials passed to on_wifi_event: ssid=%s, pass=%s\n", ((credentials *)arg)->ssid, ((credentials *)arg)->pass);
                 wifi_start(s_wifi_netif, event_base, event_id, event_data, *((credentials *)arg)); //eventually fires off "WIFI_EVENT_STA_CONNECTED"
             }
             break;
@@ -76,6 +77,7 @@ static void on_wifi_event(void *arg, esp_event_base_t event_base, int32_t event_
 
         //Disconnected from WiFi:
         case WIFI_EVENT_STA_DISCONNECTED:
+        // printf("Inside DISCO wifi event\n");
             if (s_wifi_netif != NULL) {
                 esp_netif_action_disconnected(s_wifi_netif, event_base, event_id, event_data);
             }
@@ -95,7 +97,9 @@ static void on_ip_event(void *arg, esp_event_base_t event_base, int32_t event_id
     switch(event_id) {
         // (from ESP docs section 5.2): Got IPv4 address:
         case IP_EVENT_STA_GOT_IP:
-            if (s_wifi_netif == NULL) {//Again, check for valid interface handle
+
+            //Again, check for valid interface handle
+            if (s_wifi_netif == NULL) {
                 ESP_LOGE(TAG, "On obtain IPv4 addr: Interface handle is NULL");
                 return;
             }
@@ -154,7 +158,7 @@ static void wifi_start(void *esp_netif, esp_event_base_t base, int32_t event_id,
         mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
 
     //Register netstack buffer reference and free callback
-    esp_ret = esp_wifi_internal_reg_netstack_buf_cb(esp_netif_netstack_buf_ref, esp_netif_netstack_buf_ref);
+    esp_ret = esp_wifi_internal_reg_netstack_buf_cb(esp_netif_netstack_buf_ref, esp_netif_netstack_buf_free);
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Error (%d): Netstack callback registration failed", esp_ret);
         return;
@@ -178,9 +182,9 @@ static void wifi_start(void *esp_netif, esp_event_base_t base, int32_t event_id,
     }
 }
 
+//************************************************//
 //public functions:
-
-esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
+esp_err_t wifi_sta_init(EventGroupHandle_t event_group, credentials * creds, bool * write_creds_to_nvs) {
     esp_err_t esp_ret;
 
     ESP_LOGI(TAG, "Starting WiFi in station mode");
@@ -216,12 +220,12 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
     }
 
     //Register WiFi event: station start;
-    esp_ret = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, &on_wifi_event, &creds);
+    esp_ret = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, &on_wifi_event, creds);
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register WiFi STA start event handler");
         return ESP_FAIL;
     } else {
-        printf("START REG'D\n");
+        // printf("START REG'D\n");
     }
 
     //Register WiFi event: station stop;
@@ -230,7 +234,7 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
         ESP_LOGE(TAG, "Failed to register WiFi STA stop event handler");
         return ESP_FAIL;
     } else {
-        printf("STOP REG'D\n");
+        // printf("STOP REG'D\n");
     }
 
     //Register WiFi event: station connected;
@@ -239,7 +243,7 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
         ESP_LOGE(TAG, "Failed to register WiFi STA connected event handler");
         return ESP_FAIL;
     } else {
-        printf("CONN REG'D\n");
+        // printf("CONN REG'D\n");
     }
 
     //Register WiFi event: station DISconnected;
@@ -248,7 +252,7 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
         ESP_LOGE(TAG, "Failed to register WiFi STA disconnected event handler");
         return ESP_FAIL;
     }else {
-        printf("DISCO REG'D\n");
+        // printf("DISCO REG'D\n");
     }
 
     //IPV4-specific:
@@ -259,16 +263,16 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
         return ESP_FAIL;
     }
     else {
-        printf("IPV4 REG'D\n");
+        // printf("IPV4 REG'D\n");
     }
     //LEAVING OUT IPV6 PART FOR NOW.
     
-    //Register IP event: station lost IP address
-    // esp_ret = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, &on_ip_event, NULL);
-    // if (esp_ret != ESP_OK) {
-    //     ESP_LOGE(TAG, "Failed to register lost IP address event handler");
-    //     return ESP_FAIL;
-    // }
+    // Register IP event: station lost IP address
+    esp_ret = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, &on_ip_event, NULL);
+    if (esp_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register lost IP address event handler");
+        return ESP_FAIL;
+    }
 
     //Register shutdown handler
     esp_ret = esp_register_shutdown_handler((shutdown_handler_t)esp_wifi_stop);
@@ -278,15 +282,26 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
     }
 
     //Section 1.4; Initialize WiFi:
-
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     esp_ret = esp_wifi_init(&cfg);
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize WiFi");
         return ESP_FAIL;
     }
+    // printf("write_creds_to_nvs: %d\n", (int)*write_creds_to_nvs);
+    if (*write_creds_to_nvs) {
+        esp_ret = esp_wifi_set_storage(WIFI_STORAGE_FLASH);   //store credentials in NVS flash
+        ESP_LOGI(TAG, "Saving credentials to FLASH");
+        // esp_ret = esp_wifi_set_storage(WIFI_STORAGE_RAM);   //store credentials in RAM.
+        // printf("Saving to flash\n");
+    } else {
+        esp_ret = esp_wifi_set_storage(WIFI_STORAGE_RAM);   //store credentials in RAM since they are already in flash. Don't want to stress NVS more than necessary.
+        ESP_LOGI(TAG, "Saving credentials to RAM");
+        // esp_ret = esp_wifi_set_storage(WIFI_STORAGE_FLASH);   //store credentials in NVS flash
+        // printf("Saving to RAM\n");
+    }
 
-    //Section 2; Set WiFi mode to station (defvice)
+    //Section 2; Set WiFi mode to station (device)
     esp_ret = esp_wifi_set_mode(WIFI_MODE_STA);
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set WiFi mode to station");
@@ -303,10 +318,9 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
             .sae_h2e_identifier = "",
         },
     };
-
-    strncpy((char*)wifi_config.sta.ssid, creds.ssid, strlen(creds.ssid));
-    strncpy((char*)wifi_config.sta.password, creds.pass, strlen(creds.pass));
-    // printf("wifi_config.sta.ssid: %s, wifi_config.sta.password: %s\n", (char*)wifi_config.sta.ssid, (char*)wifi_config.sta.password);
+    strncpy((char*)wifi_config.sta.ssid, creds->ssid, strlen(creds->ssid));
+    strncpy((char*)wifi_config.sta.password, creds->pass, strlen(creds->pass));
+    // printf("In wifi_sta_init: wifi_config.sta.ssid: %s, wifi_config.sta.password: %s\n", (char*)wifi_config.sta.ssid, (char*)wifi_config.sta.password);
 
 
     esp_ret = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
@@ -314,7 +328,6 @@ esp_err_t wifi_sta_init (EventGroupHandle_t event_group, credentials creds){
         ESP_LOGE(TAG, "Failed to set WiFi configuration");
         return ESP_FAIL;
     }
-    ESP_LOGI(TAG, "Failed to start WiFi driver");
 
     //Start driver:
     esp_ret = esp_wifi_start();
@@ -361,6 +374,13 @@ esp_err_t wifi_sta_stop(void) {
         return ESP_FAIL;
     }
 
+    //Unregister IP event: station lost IP address
+    esp_ret = esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_LOST_IP, &on_ip_event);
+    if (esp_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to unregister lost IP address event handler");
+        return ESP_FAIL;
+    }
+
     //Unregister shutdown handler
     esp_ret = esp_unregister_shutdown_handler((shutdown_handler_t)esp_wifi_stop);
     if (esp_ret == ESP_ERR_INVALID_STATE) {
@@ -377,6 +397,8 @@ esp_err_t wifi_sta_stop(void) {
     } else if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Error (%d): Failed to disconnect from WiFi", esp_ret);
         return ESP_FAIL;
+    } else {
+        ESP_LOGI(TAG, "Disconnected from WiFi");
     }
 
     //Stop WiFi driver:
@@ -411,6 +433,7 @@ esp_err_t wifi_sta_stop(void) {
     if (s_wifi_event_group != NULL) {
         xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT);
         xEventGroupClearBits(s_wifi_event_group, WIFI_STA_IPV4_OBTAINED_BIT);
+        // printf("Bits cleared\n");
         // xEventGroupClearBits(s_wifi_event_group, WIFI_STA_IPV6_OBTAINED_BIT);
     }
 
@@ -422,7 +445,7 @@ esp_err_t wifi_sta_stop(void) {
     return ESP_OK;
 }
 
-esp_err_t wifi_sta_reconnect(credentials creds) {
+esp_err_t wifi_sta_reconnect(credentials * creds) {
     esp_err_t esp_ret;
 
     //Stop WiFi
@@ -433,7 +456,8 @@ esp_err_t wifi_sta_reconnect(credentials creds) {
     }
 
     //Start WiFi
-    esp_ret = wifi_sta_init(s_wifi_event_group, creds);  //Pass in NULL since we should already have passed in an event group handle to wifi_sta_init before.
+    bool t = true;
+    esp_ret = wifi_sta_init(s_wifi_event_group, creds, &t);  //Write to NVS since we are reconnecting with new credentials
     if (esp_ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize WiFi during reconnect");
         return esp_ret;
@@ -441,3 +465,4 @@ esp_err_t wifi_sta_reconnect(credentials creds) {
 
     return ESP_OK;
 }
+//************************************************//
