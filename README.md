@@ -1,5 +1,5 @@
 Driver code written by following this video: https://www.youtube.com/watch?v=j1ve8mYjUoU.
-Custom main demo.
+Small changes made here and there. Mostly custom main demo, with user input and two input helper functions.
 
 # Changes made: 
 
