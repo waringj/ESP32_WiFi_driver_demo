@@ -23,7 +23,7 @@ flowchart TD
     A(["Start prog"])
     A --> B{"Check NVS for existing WiFi config"}
     B --> |Didn't find config| D["Prompt user for credentials"]
-    D --> F["Start WiFi driver with new credentials (Write to flash, even if doesn't connect. Will keep creds for next restart. Allows preprogramming of creds.)"]
+    D --> F["`Start WiFi driver with new credentials (Write to flash, even if doesn't connect. Will keep creds for next restart. Allows preprogramming of creds.)`"]
     B --> |Found config| C["Give user 3 seconds to press enter; Pressing indicates they want to enter new credentials"]
     C --> |"User presses enter"| D
     C --> |"User waits 3s"| E["Start WiFi driver with found credentials (stored in RAM to conserve NVS writes)"]
