@@ -18,7 +18,7 @@
 
 
 // Settings
-static const uint64_t connection_timeout_ms = 4000;
+static const uint64_t connection_timeout_ms = 10000;
 static const uint32_t sleep_time_ms = 1000;
 static const char *TAG = "wifi_demo";
 
@@ -51,7 +51,7 @@ int read_input_timed(char *buf, size_t max_len, size_t min_len, int timeout_ms) 
     }
     if (ret <= 0) {
         if (ret <0) {
-            printf("select failed: errno=%d (%s)\n", errno, strerror(errno));
+            // printf("select failed: errno=%d (%s)\n", errno, strerror(errno));
         }
         return ret;  // 0 = timeout, -1 = error (check errno)
     }
@@ -237,7 +237,7 @@ void app_main(void){
         ESP_LOGE(TAG, "Error (%d): Failed to deinitialize WiFi", esp_ret);
         abort();
     } else {
-        printf("Deinitialized WiFi successfully\n");
+        ESP_LOGI(TAG, "Deinitialized WiFi successfully\n");
     }
     // printf("creds.ssid: %s, creds.pass: %s\n", (creds.ssid), (creds.pass));
 
@@ -313,7 +313,7 @@ void app_main(void){
             if (ferror (stdin)){
                 printf ("Encountered an error getting your response!\n");
             } else{
-                printf("Didn't enter 'reconnect'!\n");
+                // printf("Didn't enter 'reconnect'!\n");
             }
         } else {    //If buf matches either reconnect string, we take this branch and get new creds.
             get_creds_from_stdin(buf, &creds);

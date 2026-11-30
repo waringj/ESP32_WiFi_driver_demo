@@ -111,13 +111,14 @@ static void on_ip_event(void *arg, esp_event_base_t event_base, int32_t event_id
             //  Set our connected bit:
             xEventGroupSetBits(s_wifi_event_group, WIFI_STA_IPV4_OBTAINED_BIT);
 
+            vTaskDelay(10 / portTICK_PERIOD_MS);
             //Print some ip info:
             ip_event_got_ip_t *event_ip = (ip_event_got_ip_t *)event_data;
             esp_netif_ip_info_t *ip_info = &event_ip->ip_info;
             ESP_LOGI(TAG, "WiFI IPv4 address obtained");
-            ESP_LOGI(TAG, "IP address: ", IPSTR, IP2STR(&ip_info->ip));
-            ESP_LOGI(TAG, "Netmask: ", IPSTR, IP2STR(&ip_info->netmask));
-            ESP_LOGI(TAG, "Gateway: ", IPSTR, IP2STR(&ip_info->gw));
+            ESP_LOGI(TAG, "IP address:" IPSTR, IP2STR(&ip_info->ip));
+            ESP_LOGI(TAG, "Netmask:" IPSTR, IP2STR(&ip_info->netmask));
+            ESP_LOGI(TAG, "Gateway:" IPSTR, IP2STR(&ip_info->gw));
 
             break;
             //Leaving out IPv6 address part, for now.
